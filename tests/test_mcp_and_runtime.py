@@ -88,3 +88,20 @@ def test_real_pi_end_to_end_with_fake_llm(tmp_path, monkeypatch):
         assert declared and all(n.startswith("mcp__aki__") for n in declared) and len(declared) == 21
     finally:
         srv.shutdown()
+
+
+def test_numeric_settings_tolerate_trailing_comments(monkeypatch):
+    """systemd EnvironmentFile keeps '# ...' in values; that must not crash the server."""
+    from aki_agent.config import env_int
+    from aki_agent.web.rpc_bridge import PiManager
+    monkeypatch.setenv("AKI_MAX_PI", "4                  # concurrent agent processes")
+    monkeypatch.setenv("AKI_PI_IDLE_SECONDS", "900")
+    assert env_int("AKI_MAX_PI", 3) == 3
+    m = PiManager()
+    assert m.max_active == 4 and m.idle_seconds == 900.0
+
+
+def test_env_example_has_no_inline_comments():
+    for line in (ROOT / "deploy" / ".env.example").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            assert "#" not in line, line

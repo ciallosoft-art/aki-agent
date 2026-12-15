@@ -24,6 +24,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import pi_runtime as R
+from ..config import env_float, env_int
 
 log = logging.getLogger("aki.web.rpc")
 TOOL_PREFIX = f"mcp__{R.MCP_SERVER}__"
@@ -297,8 +298,8 @@ class PiSession:
 
 class PiManager:
     def __init__(self, max_active: int | None = None, idle_seconds: float | None = None, model: str | None = None):
-        self.max_active = max_active or int(os.environ.get("AKI_MAX_PI", "4"))
-        self.idle_seconds = idle_seconds or float(os.environ.get("AKI_PI_IDLE_SECONDS", "1800"))
+        self.max_active = max_active or max(1, env_int("AKI_MAX_PI", 4))
+        self.idle_seconds = idle_seconds or max(60.0, env_float("AKI_PI_IDLE_SECONDS", 1800.0))
         self.model = model or os.environ.get("AKI_MODEL") or None
         self.sessions: dict[str, PiSession] = {}
         self.lock = asyncio.Lock()

@@ -14,6 +14,8 @@ import threading
 import time
 from collections import defaultdict, deque
 
+from ..config import env_float
+
 COOKIE = "aki_session"
 
 
@@ -42,11 +44,7 @@ def issue_cookie() -> str:
 
 
 def max_age() -> int:
-    try:
-        days = float(os.environ.get("AKI_SESSION_DAYS", "7"))
-    except ValueError:
-        days = 7
-    return int(days * 86400)
+    return int(max(0.01, env_float("AKI_SESSION_DAYS", 7.0)) * 86400)
 
 
 def verify_cookie(value: str | None) -> bool:

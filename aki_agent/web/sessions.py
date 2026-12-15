@@ -9,19 +9,13 @@ import time
 import uuid
 from pathlib import Path
 
+from ..config import env_int
 from ..tools.workspace import Workspace, sanitize_name
 
 SESSION_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 ALLOWED_UPLOAD_EXTS = (".csv", ".tsv", ".csv.gz", ".xlsx", ".xls", ".txt", ".md", ".json")
 MB = 1024 * 1024
 META = ".meta.json"  # hidden: never listed to the LLM nor served by the file API
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        return int(os.environ.get(name, default))
-    except ValueError:
-        return default
 
 
 class UploadError(ValueError):
@@ -32,8 +26,8 @@ class SessionStore:
     def __init__(self, data_dir: str | os.PathLike):
         self.root = Path(data_dir).resolve() / "sessions"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.max_file_bytes = _env_int("AKI_MAX_UPLOAD_MB", 50) * MB
-        self.max_session_bytes = _env_int("AKI_MAX_SESSION_MB", 500) * MB
+        self.max_file_bytes = max(1, env_int("AKI_MAX_UPLOAD_MB", 50)) * MB
+        self.max_session_bytes = max(1, env_int("AKI_MAX_SESSION_MB", 500)) * MB
 
     # ------------------------------------------------------------------ sessions
     def path(self, sid: str) -> Path:

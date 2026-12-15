@@ -92,7 +92,38 @@ docker compose exec aki aki doctor
 
 ### 不用 Docker
 
-装好 Node ≥ 22.19 与 Python 3.11，在 `/opt/aki-agent` 执行 `npm ci --ignore-scripts`、`python3 -m venv .venv && .venv/bin/pip install .`，把 `deploy/.env.example` 复制为 `/etc/aki-agent.env`，再用 `deploy/aki-agent.service`（systemd）+ `deploy/nginx.conf`。
+以 Ubuntu 24.04（自带 Python 3.12、nginx 1.24）为例，以下步骤已在 WSL 中实测：
+
+```bash
+# Node 22（NodeSource apt 源）、venv、中文字体、nginx
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list
+sudo apt-get update && sudo apt-get install -y nodejs python3-venv fonts-noto-cjk nginx
+
+# 服务用户、数据目录、代码
+sudo useradd --create-home --shell /bin/bash aki
+sudo install -d -o aki -g aki -m 0750 /var/lib/aki-agent
+sudo install -d -o aki -g aki -m 0700 /home/aki/.aki-agent
+sudo git clone https://github.com/ciallosoft-art/aki-agent.git /opt/aki-agent
+cd /opt/aki-agent && sudo npm ci --ignore-scripts
+sudo python3 -m venv .venv && sudo .venv/bin/pip install .
+
+# 配置（注释必须单独成行：systemd 不会去掉值后面的 "# ..."）
+sudo cp deploy/.env.example /etc/aki-agent.env && sudo nano /etc/aki-agent.env      # 设置 AKI_WEB_TOKEN
+sudo chown root:aki /etc/aki-agent.env && sudo chmod 640 /etc/aki-agent.env
+
+# 登录、选模型、启动
+sudo -u aki -H /opt/aki-agent/.venv/bin/aki login openai-codex --no-browser
+sudo -u aki -H /opt/aki-agent/.venv/bin/aki model set openai-codex/gpt-6.2-sol
+sudo -u aki -H /opt/aki-agent/.venv/bin/aki doctor
+sudo cp deploy/aki-agent.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl enable --now aki-agent
+```
+
+nginx：把 `deploy/nginx.conf` 改好域名和证书路径后放到 `/etc/nginx/sites-available/` 并链接到 `sites-enabled/`，`sudo nginx -t && sudo systemctl reload nginx`。
+
+在 WSL 中运行时注意：没有打开的 WSL 终端时，WSL 会在空闲后关停发行版，服务随之停止（下次进入时会自动启动）。长期运行请保持一个 WSL 会话，或在 `%UserProfile%\.wslconfig` 中调整 `vmIdleTimeout`。
 
 ### 配置项（环境变量）
 

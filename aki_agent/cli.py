@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import __version__
 from . import pi_runtime as R
+from .config import env_int
 
 SUBCOMMANDS = {"login", "logout", "model", "setup", "doctor", "serve", "mcp"}
 
@@ -183,7 +184,7 @@ def cmd_doctor(argv: list[str]) -> int:
 def cmd_serve(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="aki serve")
     ap.add_argument("--host", default=os.environ.get("AKI_HOST", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("AKI_PORT", "8000")))
+    ap.add_argument("--port", type=int, default=env_int("AKI_PORT", 8000))
     ap.add_argument("--data-dir", default=os.environ.get("AKI_DATA_DIR", "./data"))
     a = ap.parse_args(argv)
     os.environ["AKI_DATA_DIR"] = str(Path(a.data_dir).resolve())
