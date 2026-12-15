@@ -1,0 +1,30 @@
+# systemd unit for running without Docker.
+# Assumes: user "aki", repo at /opt/aki-agent with `npm ci` and a venv at /opt/aki-agent/.venv (`pip install .`),
+# Node >= 22.19 in /usr/bin or /usr/local/bin, settings in /etc/aki-agent.env (see deploy/.env.example).
+#   sudo cp deploy/aki-agent.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo -u aki /opt/aki-agent/.venv/bin/aki login openai-codex --no-browser
+#   sudo systemctl enable --now aki-agent
+[Unit]
+Description=AKI Agent web UI (pi runtime + analysis tools)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aki
+Group=aki
+WorkingDirectory=/opt/aki-agent
+EnvironmentFile=/etc/aki-agent.env
+Environment=AKI_HOME=/opt/aki-agent
+Environment=AKI_AGENT_HOME=/home/aki/.aki-agent/agent
+Environment=PATH=/opt/aki-agent/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/aki-agent/.venv/bin/aki serve --host 127.0.0.1 --port 8000 --data-dir /var/lib/aki-agent
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/var/lib/aki-agent /home/aki/.aki-agent
+
+[Install]
+WantedBy=multi-user.target

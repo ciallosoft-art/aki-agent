@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aki-agent"
+version = "0.1.0"
+description = "AKI tabular-data analysis agent: pi LLM runtime (ChatGPT/Codex login), CLI and web UI over the 作业2 EDA/SHAP tools"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy==1.26.4",
+  "pandas==2.2.3",
+  "scipy==1.14.1",
+  "scikit-learn==1.5.2",
+  "matplotlib==3.9.2",
+  "seaborn==0.13.2",
+  "shap==0.46.0",
+  "joblib==1.4.2",
+  "openpyxl==3.1.5",
+  "mcp==1.30.0",
+  "fastapi==0.115.12",
+  "uvicorn==0.34.3",
+  "python-multipart==0.0.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4", "httpx==0.28.1"]
+
+[project.scripts]
+aki = "aki_agent.cli:main"
+aki-mcp = "aki_agent.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["aki_agent*"]
+
+[tool.setuptools.package-data]
+"aki_agent" = ["agent_home/**/*", "web/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::UserWarning", "ignore::DeprecationWarning", "ignore::FutureWarning"]

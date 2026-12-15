@@ -1,0 +1,90 @@
+"""MCP stdio server, pi runtime arguments, and (if Node/pi are installed) a real pi end-to-end run."""
+import asyncio
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from aki_agent import pi_runtime as R
+from conftest import DATA, ROOT, node_and_pi_available
+
+
+def test_mcp_server_over_stdio(tmp_path):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    (tmp_path / "uploads").mkdir()
+    shutil.copy(DATA, tmp_path / "uploads" / "aki.xlsx")
+
+    async def go():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "aki_agent.mcp_server", "--workspace",
+                                                                     str(tmp_path)], cwd=str(ROOT))
+        async with stdio_client(params) as (r, w):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                names = {t.name for t in (await s.list_tools()).tools}
+                ok = await s.call_tool("preview_table", {"data_path": "uploads/aki.xlsx", "n_preview": 1})
+                bad = await s.call_tool("preview_table", {"data_path": "../outside.csv"})
+                return names, ok, bad
+
+    names, ok, bad = asyncio.run(go())
+    assert len(names) == 21 and "train_model" in names
+    assert not ok.isError and json.loads(ok.content[0].text)["n_rows"] == 256
+    assert bad.isError and "not allowed" in bad.content[0].text
+
+
+def test_session_args_lock_down_pi(tmp_path, monkeypatch):
+    monkeypatch.setenv("AKI_AGENT_HOME", str(tmp_path / "home"))
+    home = R.ensure_agent_home()
+    args = R.session_args(tmp_path, model="p/m", session_dir=tmp_path / "s")
+    joined = " ".join(args)
+    assert "--tools mcp__aki__*" in joined                     # only our MCP tools are declared
+    assert "--no-approve" in args and "--no-context-files" in args
+    assert "--no-extensions --extension builtin:mcp" in joined
+    assert "--no-skills" in args and "--no-prompt-templates" in args
+    settings = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+    assert settings["defaultTools"] == [] and settings["enableAnalytics"] is False
+    mcp = json.loads((home / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["aki"]
+    assert mcp["exposure"] == "direct" and mcp["cwd"] == "." and mcp["args"] == ["-m", "aki_agent.mcp_server"]
+    assert {p.name for p in (home / "skills").iterdir()} == {"aki-workflow", "data-exploration", "shap-interpretation-viz"}
+
+
+def test_user_model_choice_survives_refresh(tmp_path, monkeypatch):
+    monkeypatch.setenv("AKI_AGENT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(R, "available_models", lambda home=None: {("openai-codex", "gpt-x")})
+    with pytest.raises(ValueError, match="not available"):
+        R.set_default_model("openai-codex/<模型ID>")          # placeholders / unknown models are rejected
+    R.set_default_model("openai-codex/gpt-x:high")
+    R.ensure_agent_home()
+    s = R.read_settings()
+    assert (s["defaultProvider"], s["defaultModel"], s["defaultThinkingLevel"]) == ("openai-codex", "gpt-x", "high")
+    assert s["defaultTools"] == []
+
+
+@pytest.mark.skipif(not node_and_pi_available(), reason="Node >= 22.19 and `npm ci` (pi runtime) required")
+def test_real_pi_end_to_end_with_fake_llm(tmp_path, monkeypatch):
+    """aki -p -> real pi -> scripted LLM -> MCP tools -> answer; the model sees only mcp__aki__* tools."""
+    import fake_llm
+    srv, port = fake_llm.start()
+    try:
+        home = tmp_path / "home"
+        monkeypatch.setenv("AKI_AGENT_HOME", str(home))
+        log = tmp_path / "llm.jsonl"
+        monkeypatch.setenv("FAKE_LLM_LOG", str(log))
+        R.ensure_agent_home()
+        (home / "models.json").write_text(json.dumps(fake_llm.models_json(port)), encoding="utf-8")
+        ws = tmp_path / "ws"
+        (ws / "uploads").mkdir(parents=True)
+        shutil.copy(DATA, ws / "uploads" / "aki.xlsx")
+        out = subprocess.run([sys.executable, "-m", "aki_agent.cli", "-w", str(ws), "-m", "fake/fake-model",
+                              "-p", "看看数据"], capture_output=True, text=True, encoding="utf-8", timeout=240,
+                             stdin=subprocess.DEVNULL)
+        assert out.returncode == 0, out.stderr[-2000:]
+        assert fake_llm.DONE_MARK in out.stdout and "tools=2" in out.stdout
+        first = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        declared = {t["function"]["name"] for t in first["tools"]}
+        assert declared and all(n.startswith("mcp__aki__") for n in declared) and len(declared) == 21
+    finally:
+        srv.shutdown()

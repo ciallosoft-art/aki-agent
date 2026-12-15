@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AKI Agent · 表格数据分析助手</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="login-view" class="login hidden">
+    <form id="login-form" class="login-card">
+      <h1>AKI Agent</h1>
+      <p class="muted">表格数据分析助手 · 请输入小组访问口令</p>
+      <input id="token" type="password" autocomplete="current-password" placeholder="访问口令" required>
+      <button type="submit" class="primary">登录</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app-view" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">AKI Agent</div>
+      <button id="new-session" class="primary wide">＋ 新建会话</button>
+      <ul id="session-list" class="session-list" aria-label="会话列表"></ul>
+      <div class="sidebar-foot">
+        <div id="status-badge" class="status" title="模型与登录状态">检查中…</div>
+        <button id="logout" class="link">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-head">
+        <h2 id="session-title">选择或新建一个会话</h2>
+        <button id="delete-session" class="link danger hidden">删除会话</button>
+      </header>
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="empty-hint">
+          <p>上传一个或多个数据集（CSV / Excel），然后用自然语言描述分析需求，例如：</p>
+          <ul>
+            <li>“看看 aki.xlsx 的数据情况，目标列是 y”</li>
+            <li>“做 EDA，再训练 GBDT 并画 SHAP 图”</li>
+          </ul>
+        </div>
+      </div>
+      <form id="composer" class="composer">
+        <div class="quick">
+          <button type="button" data-prompt="/eda ">/eda 探索分析</button>
+          <button type="button" data-prompt="/shap ">/shap 建模与 SHAP</button>
+          <button type="button" data-prompt="/report ">/report 完整报告</button>
+        </div>
+        <div class="input-row">
+          <textarea id="input" rows="3" placeholder="描述你的分析需求…（Enter 发送，Shift+Enter 换行）" disabled></textarea>
+          <div class="actions">
+            <button id="send" type="submit" class="primary" disabled>发送</button>
+            <button id="stop" type="button" class="hidden">停止</button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <aside class="files">
+      <h3>数据与结果文件</h3>
+      <label id="dropzone" class="dropzone disabled">
+        <input id="file-input" type="file" multiple accept=".csv,.tsv,.gz,.xlsx,.xls,.txt,.md,.json" hidden>
+        <span>拖拽文件到这里，或点击选择<br><small>可多选 · CSV / TSV / Excel / TXT / MD / JSON</small></span>
+      </label>
+      <div id="upload-status" class="muted small"></div>
+      <div id="file-groups"></div>
+    </aside>
+  </div>
+
+  <script src="/static/vendor/marked.umd.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

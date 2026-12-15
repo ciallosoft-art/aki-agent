@@ -1,0 +1,19 @@
+# runtime / build
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# local data and sessions (never commit uploaded datasets or login tokens)
+/data/
+.aki-sessions/
+.pi-sessions/
+/uploads/
+/outputs/
+/models/
+deploy/.env
+*.env
+!deploy/.env.example

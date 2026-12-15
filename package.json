@@ -1,0 +1,13 @@
+{
+  "name": "aki-agent-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned pi runtime (LLM access, ChatGPT/Codex login, CLI/TUI, RPC) used by aki-agent",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0"
+  }
+}

@@ -1,0 +1,22 @@
+# Usage (from this directory):
+#   cp .env.example .env && edit .env          # set AKI_WEB_TOKEN
+#   docker compose up -d --build
+#   docker compose exec aki aki login openai-codex --no-browser   # sign in to the ChatGPT/Codex plan once
+#   docker compose exec aki aki model list && docker compose exec aki aki model set openai-codex/gpt-6.2-sol
+#   docker compose exec aki aki doctor
+services:
+  aki:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: aki-agent:0.1.0
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"   # only reachable through the reverse proxy on this host
+    volumes:
+      - aki-data:/data                    # sessions: uploads, outputs, models, conversation logs
+      - aki-home:/home/aki/.aki-agent     # pi agent dir: auth.json (login token), settings, skills
+volumes:
+  aki-data: {}
+  aki-home: {}

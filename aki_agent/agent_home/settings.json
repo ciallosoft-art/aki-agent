@@ -1,0 +1,7 @@
+{
+  "quietStartup": "header",
+  "enableAnalytics": false,
+  "defaultTools": [],
+  "defaultThinkingLevel": "medium",
+  "enableSkillCommands": true
+}
