@@ -195,3 +195,92 @@ def test_upload_note_keeps_slash_commands_first():
     # history hides the note in both places (an expanded template keeps it inside its argument text)
     assert UPLOAD_NOTE_RE.sub("", f"{note}\n\n分析一下") == "分析一下"
     assert UPLOAD_NOTE_RE.sub("", f"数据文件/目标列：a.csv y {note}\n（未指定时…）") == "数据文件/目标列：a.csv y\n（未指定时…）"
+
+
+def events_until_first_idle(c, sid, timeout=30):
+    out, t0 = [], time.time()
+    with c.stream("GET", f"/api/sessions/{sid}/events") as r:
+        for line in r.iter_lines():
+            if line.startswith("data: "):
+                ev = json.loads(line[6:])
+                if "kind" not in ev:  # the "reset" and "state" records
+                    continue
+                out.append(ev)
+                if ev["kind"] == "idle":
+                    return out
+            if time.time() - t0 > timeout:
+                break
+    raise AssertionError(f"no idle: {out}")
+
+
+def sse_records(c, sid, n, last_event_id=None):
+    """The first n SSE records of a new connection, as {"event", "id", "data"} (data ends a record)."""
+    headers = {"Last-Event-ID": last_event_id} if last_event_id else {}
+    out, cur = [], {}
+    with c.stream("GET", f"/api/sessions/{sid}/events", headers=headers) as r:
+        for line in r.iter_lines():
+            if line.startswith("event: "):
+                cur["event"] = line[7:]
+            elif line.startswith("id: "):
+                cur["id"] = line[4:]
+            elif line.startswith("data: "):
+                out.append({**cur, "data": json.loads(line[6:])})
+                cur = {}
+                if len(out) == n:
+                    return out
+    return out
+
+
+def test_intro_streams_once_without_a_user_message(server, monkeypatch):
+    c = client(server)
+    sid = c.post("/api/sessions", json={}).json()["id"]
+    assert c.post(f"/api/sessions/{sid}/intro", json={}).json() == {"ok": True, "started": True}
+    evs = events_until_first_idle(c, sid)
+    assert not any(e["kind"] == "user" for e in evs)          # the instruction itself is not shown
+    assert any(e["kind"] == "text" for e in evs)              # the agent's answer is
+    assert c.post(f"/api/sessions/{sid}/intro", json={}).json()["started"] is False      # once per session
+    used = c.post("/api/sessions", json={}).json()["id"]      # a session already in use gets none
+    c.post(f"/api/sessions/{used}/messages", json={"text": "hi"})
+    events_until_idle(c, used, "hi")
+    assert c.post(f"/api/sessions/{used}/intro", json={}).json()["started"] is False
+    monkeypatch.setenv("AKI_WEB_INTRO", "0")                  # switched off by configuration
+    fresh = c.post("/api/sessions", json={}).json()["id"]
+    assert c.post(f"/api/sessions/{fresh}/intro", json={}).json()["started"] is False
+
+
+def test_events_resume_within_a_process_and_reset_after_restart(server):
+    c = client(server)
+    sid = c.post("/api/sessions", json={}).json()["id"]
+    c.post(f"/api/sessions/{sid}/messages", json={"text": "hi"})
+    events_until_idle(c, sid, "hi")
+    reset, state, user = sse_records(c, sid, 3)
+    assert reset["event"] == "reset" and state["event"] == "state" and user["data"]["kind"] == "user"
+    epoch, seq = user["id"].split(".")
+    # same server process: continue after the last id the page saw, nothing to clear
+    st, nxt = sse_records(c, sid, 2, last_event_id=user["id"])
+    assert st["event"] == "state" and nxt["id"] == f"{epoch}.{int(seq) + 1}"
+    # an id from before a restart (other epoch): clear the page and replay everything
+    reset2, _, first = sse_records(c, sid, 3, last_event_id=f"0badc0de.{seq}")
+    assert reset2["event"] == "reset" and first["data"]["kind"] == "user" and first["id"] == user["id"]
+
+
+def test_history_hides_the_intro_instruction(tmp_path):
+    from aki_agent.web.rpc_bridge import INTRO_PROMPT
+    lines = [
+        {"type": "session", "version": 3, "id": "s", "timestamp": "t", "cwd": "."},
+        {"type": "message", "id": "1", "parentId": None, "message": {"role": "user", "content": [
+            {"type": "text", "text": INTRO_PROMPT}]}},
+        {"type": "message", "id": "2", "parentId": "1", "message": {"role": "assistant", "stopReason": "stop",
+            "content": [{"type": "text", "text": "你好，我是 AKI Agent"}]}},
+    ]
+    d = tmp_path / ".pi-sessions"
+    d.mkdir()
+    (d / "a.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+    assert [e["kind"] for e in history_from_session(d)] == ["text", "assistant_end"]
+
+
+def test_static_files_are_revalidated(server):
+    """After a deploy, a reload must fetch the new app.js (old pages would mis-handle the new event stream)."""
+    c = client(server, login=False)
+    r = c.get("/static/app.js")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")

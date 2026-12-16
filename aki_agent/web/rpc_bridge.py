@@ -3,7 +3,8 @@
 * Threads read the child's stdout (strict LF-framed JSONL, per pi docs/rpc.md) and stderr, so the
   bridge works with any asyncio event loop on Linux and Windows.
 * pi events are translated into a small set of UI events (see `translate`) that are numbered,
-  kept in memory for replay (SSE reconnects) and fanned out to subscribers.
+  kept in memory for replay (SSE reconnects) and fanned out to subscribers. Event ids carry a
+  per-process epoch, so a page that reconnects after a server restart gets a full replay.
 * After a server restart the visible history is rebuilt from pi's session file (`history_from_session`)
   and pi is restarted with --continue, so the conversation context survives.
 * PiManager caps concurrent pi processes and stops idle ones.
@@ -17,6 +18,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -33,6 +35,21 @@ FILE_RE = re.compile(r"(?:outputs|models|uploads)/[^\s\"'\\<>|*?]+?\.(?:png|jpg|
 UPLOAD_NOTE_RE = re.compile(r"^（系统提示：[^）]*）\n\n| ?（系统提示：用户已上传以下文件：[^）]*）")
 MAX_EVENTS = 5000
 RESULT_TEXT_LIMIT = 6000
+# Exit codes of a pi that was stopped by a signal (service stop/restart), as Popen or node report them.
+SIGNAL_EXIT_CODES = {-2, -9, -15, 130, 137, 143}
+
+# Sent once when a web session is first opened, so the agent introduces itself in its own words.
+# The prompt is hidden from the chat, live (no "user" event) and in the rebuilt history (INTRO_MARK).
+INTRO_MARK = "（系统：用户刚打开一个新会话"
+INTRO_PROMPT = (
+    INTRO_MARK + "，还没有上传文件或提问。请用中文做一段简短的开场白，不要调用任何工具：\n"
+    "1. 一句话介绍你是谁、适合分析什么样的数据；\n"
+    "2. 能做什么：按「数据探索」「建模与评估」「SHAP 解释」「报告」分组，每组一两句，只写你的工具真正能做的事；\n"
+    "3. 不能做什么：例如不能执行任意代码或联网、只能读取本会话上传的文件、SHAP 只解释你自己训练的模型、"
+    "不作临床诊断或治疗建议；\n"
+    "4. 怎么开始：上传 CSV/Excel 后用一句话说明数据文件和目标列，或者点输入框上方的 /eda、/shap、/report。\n"
+    "用 Markdown 小标题和列表排版，总长度不超过 300 字。）"
+)
 
 
 class BusyError(RuntimeError):
@@ -130,7 +147,9 @@ def history_from_session(session_dir: Path) -> list[dict]:
         m = e["message"]
         role = m.get("role")
         if role == "user":
-            events.append({"kind": "user", "text": UPLOAD_NOTE_RE.sub("", _content_text(m.get("content")))})
+            text = _content_text(m.get("content"))
+            if not text.startswith(INTRO_MARK):
+                events.append({"kind": "user", "text": UPLOAD_NOTE_RE.sub("", text)})
         elif role == "assistant":
             for block in m.get("content") or []:
                 if block.get("type") == "text" and block.get("text"):
@@ -154,6 +173,7 @@ class PiSession:
         self.session_dir = self.workspace / ".pi-sessions"
         self.proc: subprocess.Popen | None = None
         self.events: deque[dict] = deque(maxlen=MAX_EVENTS)
+        self.epoch = secrets.token_hex(4)  # event ids are "<epoch>.<seq>"; seq restarts with the process
         self.seq = itertools.count(1)
         self.subscribers: set[asyncio.Queue] = set()
         self.pending: dict[str, concurrent.futures.Future] = {}
@@ -205,8 +225,11 @@ class PiSession:
                 fut.set_exception(RuntimeError("pi exited"))
         self.pending.clear()
         if proc is self.proc:
-            tail = " | ".join(list(self.stderr_tail)[-3:])
-            self._emit({"kind": "error", "text": f"agent 进程已退出（代码 {code}）{('：' + tail) if tail else ''}"})
+            if code in SIGNAL_EXIT_CODES:
+                self._emit({"kind": "notice", "text": "agent 进程已停止（服务重启或关闭）；再发送消息时会自动重新启动"})
+            else:
+                tail = " | ".join(list(self.stderr_tail)[-3:])
+                self._emit({"kind": "error", "text": f"agent 进程意外退出（代码 {code}）{('：' + tail) if tail else ''}"})
             self._emit({"kind": "idle"})
 
     def _read_stderr(self, proc: subprocess.Popen) -> None:
@@ -273,11 +296,13 @@ class PiSession:
     async def request(self, payload: dict, timeout: float = 60.0) -> dict:
         return await self.loop.run_in_executor(None, self._request, payload, timeout)
 
-    async def prompt(self, display_text: str, message: str) -> dict:
+    async def prompt(self, display_text: str | None, message: str) -> dict:
+        """Send `message` to pi; the chat shows `display_text` as the user's message (None: nothing)."""
         if self.busy:
             raise BusyError("agent is busy")
         self.last_active = time.time()
-        self._dispatch({"kind": "user", "text": display_text})
+        if display_text is not None:
+            self._dispatch({"kind": "user", "text": display_text})
         self._dispatch({"kind": "busy"})
         try:
             resp = await self.request({"type": "prompt", "message": message})

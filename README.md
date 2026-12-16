@@ -136,6 +136,7 @@ nginx：把 `deploy/nginx.conf` 改好域名和证书路径后放到 `/etc/nginx
 | `AKI_MODEL` | 空 | 强制网页会话使用的模型 `provider/model` |
 | `AKI_MAX_UPLOAD_MB` / `AKI_MAX_SESSION_MB` | 50 / 500 | 单文件 / 单会话上限 |
 | `AKI_MAX_PI` / `AKI_PI_IDLE_SECONDS` | 4 / 1800 | 同时运行的 agent 进程数 / 空闲回收秒数 |
+| `AKI_WEB_INTRO` | 1 | 新会话第一次打开时由 agent 实时生成开场介绍（每个会话一次，消耗一次模型调用）；设为 0 关闭 |
 | `AKI_NODE`、`AKI_PI_CLI`、`AKI_HOME` | 自动查找 | Node 与 pi 位置 |
 
 ### 关于订阅账号

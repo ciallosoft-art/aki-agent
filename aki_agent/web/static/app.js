@@ -56,6 +56,8 @@
   // ------------------------------------------------------------- sessions
   async function loadSessions() {
     state.sessions = await api("/api/sessions");
+    const cur = state.sessions.find((s) => s.id === state.sid);
+    if (cur) $("session-title").textContent = cur.name;  // named after its first message
     const ul = $("session-list");
     ul.replaceChildren();
     for (const s of state.sessions) {
@@ -67,17 +69,18 @@
       ul.appendChild(li);
     }
   }
-  $("new-session").addEventListener("click", async () => {
+  async function newSession() {
     const s = await api("/api/sessions", { json: {} });
     await loadSessions();
     openSession(s.id);
-  });
+  }
+  $("new-session").addEventListener("click", newSession);
   $("delete-session").addEventListener("click", async () => {
     if (!state.sid || !confirm("删除该会话及其上传文件和结果？此操作不可恢复。")) return;
     await api(`/api/sessions/${state.sid}`, { method: "DELETE" });
     closeStream(); state.sid = null;
     $("session-title").textContent = "选择或新建一个会话";
-    $("messages").replaceChildren(); $("file-groups").replaceChildren();
+    clearView(); $("messages").appendChild(WELCOME); $("file-groups").replaceChildren();
     setEnabled(false); $("delete-session").classList.add("hidden");
     await loadSessions();
   });
@@ -91,32 +94,56 @@
     $("send").disabled = b || !state.sid;
     $("stop").classList.toggle("hidden", !b);
     let t = document.querySelector(".typing");
-    if (b && !t) { t = el("div", "typing", "AKI Agent 正在分析…"); $("messages").appendChild(t); scrollDown(); }
+    if (b && !t) { t = el("div", "typing", "AKI Agent 正在思考…"); $("messages").appendChild(t); scrollDown(); }
     if (!b && t) t.remove();
   }
 
   function closeStream() { if (state.es) { state.es.close(); state.es = null; } }
 
+  function clearView() {
+    $("messages").replaceChildren();
+    Object.assign(state, { turn: null, textBlock: null, textBuf: "", thinking: null, renderPending: false });
+    state.tools.clear();
+  }
+
   function openSession(sid) {
     closeStream();
-    state.sid = sid; state.turn = null; state.textBlock = null; state.tools.clear();
+    state.sid = sid;
     const meta = state.sessions.find((s) => s.id === sid);
     $("session-title").textContent = meta ? meta.name : "会话";
     $("delete-session").classList.remove("hidden");
-    $("messages").replaceChildren();
+    clearView();
     setEnabled(true); setBusy(false);
     document.querySelectorAll("#session-list li").forEach((li, i) => li.classList.toggle("active", state.sessions[i] && state.sessions[i].id === sid));
     loadFiles();
     const es = new EventSource(`/api/sessions/${sid}/events`);
-    es.addEventListener("state", (e) => { const s = JSON.parse(e.data); setBusy(!!s.busy); });
+    // The server sends "reset" before a full replay, e.g. when the page reconnects after a server restart.
+    es.addEventListener("reset", () => { if (state.sid === sid) clearView(); });
+    es.addEventListener("state", (e) => { if (state.sid === sid) setBusy(!!JSON.parse(e.data).busy); });
     es.onmessage = (e) => { if (state.sid === sid) handle(JSON.parse(e.data)); };
     es.onerror = () => { /* EventSource reconnects and resends Last-Event-ID */ };
     state.es = es;
+    // A session that has never been used gets a short self-introduction written by the agent (once; the
+    // server decides). It streams in like any answer.
+    api(`/api/sessions/${sid}/intro`, { json: {} })
+      .catch((err) => { if (state.sid === sid) sys("开场介绍未能生成：" + err.message, "sys error"); });
     $("input").focus();
   }
 
   // --------------------------------------------------------------- render
   const scrollDown = () => { const m = $("messages"); m.scrollTop = m.scrollHeight; };
+  // A figure can fail to load (e.g. while the server restarts): retry a few times with a growing delay.
+  function watchImage(img) {
+    let tries = 0;
+    img.addEventListener("error", () => {
+      if (++tries > 3) return;
+      setTimeout(() => {
+        const u = new URL(img.src, location.href);
+        u.searchParams.set("retry", String(tries));
+        img.src = u.pathname + u.search;
+      }, 2000 * tries);
+    });
+  }
   function ensureTurn() {
     if (!state.turn) { state.turn = el("div", "msg assistant"); $("messages").appendChild(state.turn); }
     return state.turn;
@@ -126,6 +153,7 @@
       const src = img.getAttribute("src") || "";
       if (!/^(https?:|data:|blob:|\/)/i.test(src)) img.src = fileUrl(src.replace(/^\.\//, ""));
       img.loading = "lazy";
+      watchImage(img);
     });
     root.querySelectorAll("a").forEach((a) => {
       const href = a.getAttribute("href") || "";
@@ -176,7 +204,7 @@
         if (/\.(png|jpe?g)$/i.test(f)) {
           const a = el("a"); a.href = fileUrl(f); a.target = "_blank"; a.rel = "noopener";
           const img = el("img"); img.src = fileUrl(f); img.alt = f; img.loading = "lazy"; img.title = f;
-          a.appendChild(img); thumbs.appendChild(a);
+          watchImage(img); a.appendChild(img); thumbs.appendChild(a);
         } else if (!/\.joblib$/i.test(f)) {
           const a = el("a", "file", "📄 " + f.split("/").pop()); a.href = fileUrl(f); thumbs.appendChild(a);
         }
@@ -293,13 +321,16 @@
   dz.addEventListener("drop", (e) => upload(e.dataTransfer.files));
 
   // ----------------------------------------------------------------- boot
+  const WELCOME = document.querySelector(".empty-hint");  // shown again when no session is selected
   async function boot() {
     const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json());
     if (me.auth_enabled && !me.authenticated) { showLogin(); return; }
     showApp();
     await loadSessions();
     loadStatus();
+    // Open the latest session; on a first visit start one, so the agent greets the user right away.
     if (state.sessions.length) openSession(state.sessions[0].id);
+    else await newSession();
   }
   marked.setOptions({ gfm: true, breaks: false });
   boot();

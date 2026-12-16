@@ -20,7 +20,7 @@ from .. import __version__
 from .. import pi_runtime as R
 from ..tools.workspace import WorkspaceError
 from . import auth
-from .rpc_bridge import BusyError, CapacityError, PiManager
+from .rpc_bridge import INTRO_PROMPT, BusyError, CapacityError, PiManager
 from .sessions import SessionStore, UploadError
 
 log = logging.getLogger("aki.web")
@@ -85,6 +85,8 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             if origin and urlsplit(origin).netloc != request.headers.get("host", ""):
                 return JSONResponse({"detail": "cross-origin request rejected"}, status_code=403)
         response = await call_next(request)
+        if request.url.path.startswith("/static/"):  # revalidate (ETag), so a deploy reaches open browsers
+            response.headers.setdefault("Cache-Control", "no-cache")
         response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -244,11 +246,31 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             log.exception("prompt failed")
             raise HTTPException(status_code=502, detail=f"agent error: {e}") from None
-        updates = {"announced_uploads": uploads}
+        updates = {"announced_uploads": uploads, "intro": True}  # a used session needs no introduction
         if meta.get("name", "").startswith("会话 ") and not meta.get("named"):
             updates.update(name=body.text.strip().splitlines()[0][:40] or meta["name"], named=True)
         store.touch(sid, **updates)
         return {"ok": bool(resp.get("success")), "disposition": (resp.get("data") or {}).get("disposition")}
+
+    @app.post("/api/sessions/{sid}/intro", dependencies=[Depends(require_auth)])
+    async def intro(sid: str, request: Request):
+        """Let the agent introduce itself, once, in a session that has never been used (AKI_WEB_INTRO=0: off)."""
+        d = session_dir(sid)
+        if (os.environ.get("AKI_WEB_INTRO", "1").strip() == "0" or store.meta(sid).get("intro")
+                or any((d / ".pi-sessions").glob("*.jsonl"))):
+            return {"ok": True, "started": False}
+        store.touch(sid, intro=True)  # no await since the check: a second tab cannot start another intro
+        try:
+            s = await request.app.state.pi.ensure_started(sid, d)
+            resp = await s.prompt(None, INTRO_PROMPT)
+        except BusyError:
+            return {"ok": True, "started": False}
+        except CapacityError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from None
+        except Exception as e:  # noqa: BLE001
+            log.exception("intro failed")
+            raise HTTPException(status_code=502, detail=f"agent error: {e}") from None
+        return {"ok": bool(resp.get("success")), "started": True}
 
     @app.post("/api/sessions/{sid}/abort", dependencies=[Depends(require_auth)])
     async def abort(sid: str, request: Request):
@@ -262,18 +284,22 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     async def events(sid: str, request: Request, after: int = 0):
         d = session_dir(sid)
         s = request.app.state.pi.get(sid, d)
-        last_id = request.headers.get("last-event-id")
-        if last_id and last_id.isdigit():
-            after = max(after, int(last_id))
+        # Ids are "<epoch>.<seq>". An id from another epoch (the server restarted since) cannot be resumed:
+        # replay everything, after a "reset" that tells the page to clear what it shows.
+        epoch, _, seq = (request.headers.get("last-event-id") or "").partition(".")
+        if epoch == s.epoch and seq.isdigit():
+            after = max(after, int(seq))
         q = s.subscribe()
 
         async def stream():
             try:
+                if after == 0:
+                    yield "event: reset\ndata: {}\n\n"
                 yield f"event: state\ndata: {json.dumps({'busy': s.busy, 'running': s.alive})}\n\n"
                 last = after
                 for ev in s.replay(after):
                     last = ev["seq"]
-                    yield f"id: {ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    yield f"id: {s.epoch}.{ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 while True:
                     if await request.is_disconnected():
                         break
@@ -285,7 +311,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
                     if ev["seq"] <= last:
                         continue
                     last = ev["seq"]
-                    yield f"id: {ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    yield f"id: {s.epoch}.{ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
             finally:
                 s.unsubscribe(q)
 
