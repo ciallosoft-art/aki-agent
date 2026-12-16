@@ -55,12 +55,15 @@ def node_version(node: str) -> tuple[int, int, int]:
 
 
 def find_pi_cli() -> Path:
+    """Locate pi's cli.js. Order: $AKI_PI_CLI, $AKI_HOME, the source checkout (editable install),
+    the directory containing the virtualenv (README layout: /opt/aki-agent/.venv -> /opt/aki-agent),
+    then the current directory."""
     candidates = []
     if os.environ.get("AKI_PI_CLI"):
         candidates.append(Path(os.environ["AKI_PI_CLI"]))
-    candidates += [PACKAGE_DIR.parent / PI_CLI_REL, Path.cwd() / PI_CLI_REL]
     if os.environ.get("AKI_HOME"):
         candidates.append(Path(os.environ["AKI_HOME"]) / PI_CLI_REL)
+    candidates += [PACKAGE_DIR.parent / PI_CLI_REL, Path(sys.prefix).parent / PI_CLI_REL, Path.cwd() / PI_CLI_REL]
     for c in candidates:
         if c.is_file():
             return c.resolve()

@@ -105,3 +105,20 @@ def test_env_example_has_no_inline_comments():
     for line in (ROOT / "deploy" / ".env.example").read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.lstrip().startswith("#"):
             assert "#" not in line, line
+
+
+def test_pi_cli_found_next_to_virtualenv(tmp_path, monkeypatch):
+    """README layout: repo at /opt/aki-agent with node_modules/ and .venv/; aki run from another directory."""
+    repo = tmp_path / "opt-aki-agent"
+    cli = repo / R.PI_CLI_REL
+    cli.parent.mkdir(parents=True)
+    cli.write_text("// pi")
+    (repo / ".venv").mkdir()
+    elsewhere = tmp_path / "home"
+    elsewhere.mkdir()
+    for var in ("AKI_PI_CLI", "AKI_HOME"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(R, "PACKAGE_DIR", tmp_path / "site-packages" / "aki_agent")
+    monkeypatch.setattr(sys, "prefix", str(repo / ".venv"))
+    monkeypatch.chdir(elsewhere)
+    assert R.find_pi_cli() == cli.resolve()
