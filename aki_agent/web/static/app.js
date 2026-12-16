@@ -315,15 +315,37 @@
     $("lb-next").classList.toggle("hidden", state.lbItems.length <= 1);
   }
 
-  function openLightbox(src, title, customItems = null) {
-    let items = customItems;
-    if (!items) {
-      const imgs = [...document.querySelectorAll("#messages .md img, #messages .thumb-card img")];
-      items = imgs.map((im) => ({ src: im.src, title: im.alt || im.title || im.src.split("/").pop() }));
+  // One entry per figure. A chart appears both as a tool-card thumbnail and in the answer text, and its URL
+  // can be relative (thumbnails, file list) or absolute (img.src), or carry ?retry= after a failed load:
+  // compare images by their same-origin path and query without that parameter.
+  function imageKey(src) {
+    try {
+      const u = new URL(src, location.href);
+      u.searchParams.delete("retry");
+      return u.origin === location.origin ? u.pathname + u.search : u.href;
+    } catch {
+      return src;
     }
-    if (!items.length) items = [{ src, title: title || "图表预览" }];
-    let idx = items.findIndex((x) => x.src === src);
-    if (idx < 0) { items.unshift({ src, title: title || "图表预览" }); idx = 0; }
+  }
+  function fileNameOf(key) {
+    const last = key.split("?")[0].split("/").pop() || "";
+    try { return decodeURIComponent(last); } catch { return last; }
+  }
+
+  function openLightbox(src, title, customItems = null) {
+    const found = customItems || [...document.querySelectorAll("#messages .md img, #messages .thumb-card img")]
+      .map((im) => ({ src: im.src, title: im.alt }));
+    const items = [];
+    const position = new Map();  // image key -> index in items
+    for (const it of found) {
+      const key = imageKey(it.src);
+      if (position.has(key)) continue;
+      position.set(key, items.length);
+      items.push({ src: key, title: it.title || fileNameOf(key) });
+    }
+    const key = imageKey(src);
+    let idx = position.get(key);
+    if (idx === undefined) { items.unshift({ src: key, title: title || fileNameOf(key) }); idx = 0; }
     state.lbItems = items;
     $("lightbox").classList.remove("hidden");
     showLightboxItem(idx);
