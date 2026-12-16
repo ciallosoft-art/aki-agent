@@ -180,3 +180,18 @@ def test_history_rebuilt_from_pi_session_file(tmp_path):
     assert [e["kind"] for e in evs] == ["user", "tool_start", "assistant_end", "tool_end", "text", "assistant_end"]
     assert evs[0]["text"] == "分析一下"
     assert evs[1]["name"] == "viz_correlation" and evs[3]["files"] == ["outputs/viz_correlation/correlation.png"]
+
+
+def test_upload_note_keeps_slash_commands_first():
+    """pi expands /eda, /report, /skill:x only at the very start of a message (see the real-pi test)."""
+    from aki_agent.web.app import with_upload_note
+    from aki_agent.web.rpc_bridge import UPLOAD_NOTE_RE
+    files = ["uploads/a.csv", "uploads/b.xlsx"]
+    note = "（系统提示：用户已上传以下文件：uploads/a.csv, uploads/b.xlsx）"
+    assert with_upload_note("分析一下", []) == "分析一下"
+    assert with_upload_note("分析一下", files) == f"{note}\n\n分析一下"
+    assert with_upload_note("/eda a.csv y\n", files) == f"/eda a.csv y {note}"
+    assert with_upload_note("/skill:data-exploration", files) == f"/skill:data-exploration {note}"
+    # history hides the note in both places (an expanded template keeps it inside its argument text)
+    assert UPLOAD_NOTE_RE.sub("", f"{note}\n\n分析一下") == "分析一下"
+    assert UPLOAD_NOTE_RE.sub("", f"数据文件/目标列：a.csv y {note}\n（未指定时…）") == "数据文件/目标列：a.csv y\n（未指定时…）"

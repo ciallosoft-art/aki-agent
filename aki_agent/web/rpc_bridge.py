@@ -29,7 +29,8 @@ from ..config import env_float, env_int
 log = logging.getLogger("aki.web.rpc")
 TOOL_PREFIX = f"mcp__{R.MCP_SERVER}__"
 FILE_RE = re.compile(r"(?:outputs|models|uploads)/[^\s\"'\\<>|*?]+?\.(?:png|jpg|jpeg|svg|pdf|csv|json|txt|joblib)")
-UPLOAD_NOTE_RE = re.compile(r"^（系统提示：[^）]*）\n\n")
+# The web's upload note: in front of a plain message, or (for a /command) after it, inside the arguments.
+UPLOAD_NOTE_RE = re.compile(r"^（系统提示：[^）]*）\n\n| ?（系统提示：用户已上传以下文件：[^）]*）")
 MAX_EVENTS = 5000
 RESULT_TEXT_LIMIT = 6000
 

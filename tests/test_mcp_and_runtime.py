@@ -122,3 +122,43 @@ def test_pi_cli_found_next_to_virtualenv(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(repo / ".venv"))
     monkeypatch.chdir(elsewhere)
     assert R.find_pi_cli() == cli.resolve()
+
+
+@pytest.mark.skipif(not node_and_pi_available(), reason="Node >= 22.19 and `npm ci` (pi runtime) required")
+def test_real_pi_expands_command_sent_with_upload_note(tmp_path, monkeypatch):
+    """Web path (PiSession -> pi --mode rpc): '/eda ...' as the first message after an upload must still
+    reach the model as the expanded template, with the upload note included."""
+    import fake_llm
+    from aki_agent.web.app import with_upload_note
+    from aki_agent.web.rpc_bridge import PiManager
+    srv, port = fake_llm.start()
+    try:
+        home = tmp_path / "home"
+        monkeypatch.setenv("AKI_AGENT_HOME", str(home))
+        log = tmp_path / "llm.jsonl"
+        monkeypatch.setenv("FAKE_LLM_LOG", str(log))
+        R.ensure_agent_home()
+        (home / "models.json").write_text(json.dumps(fake_llm.models_json(port)), encoding="utf-8")
+        ws = tmp_path / "ws"
+        (ws / "uploads").mkdir(parents=True)
+        shutil.copy(DATA, ws / "uploads" / "aki.xlsx")
+
+        async def go():
+            mgr = PiManager(model="fake/fake-model")
+            try:
+                s = await mgr.ensure_started("s1", ws)
+                q = s.subscribe()
+                await s.prompt("/eda aki.xlsx y", with_upload_note("/eda aki.xlsx y", ["uploads/aki.xlsx"]))
+                while (await asyncio.wait_for(q.get(), timeout=180)).get("kind") != "idle":
+                    pass
+            finally:
+                await mgr.shutdown()
+
+        asyncio.run(go())
+        first = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        content = [m for m in first["messages"] if m.get("role") == "user"][-1]["content"]
+        text = content if isinstance(content, str) else "".join(p.get("text", "") for p in content)
+        assert "探索性数据分析" in text and "/eda" not in text      # template expanded
+        assert "用户已上传以下文件：uploads/aki.xlsx" in text         # and the model still learns about the upload
+    finally:
+        srv.shutdown()

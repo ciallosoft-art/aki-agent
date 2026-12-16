@@ -43,6 +43,20 @@ class MessageBody(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
 
 
+def with_upload_note(text: str, files: list[str]) -> str:
+    """Tell the agent which files were uploaded since its last message.
+
+    pi expands /template and /skill:name commands only when the message starts with "/", so for a
+    command the note goes after it (joined by a space), where it becomes part of the command's arguments.
+    """
+    if not files:
+        return text
+    note = f"（系统提示：用户已上传以下文件：{', '.join(files)}）"
+    if text.startswith("/"):
+        return f"{text.rstrip()} {note}"
+    return f"{note}\n\n{text}"
+
+
 def create_app(data_dir: str | None = None) -> FastAPI:
     store = SessionStore(data_dir or os.environ.get("AKI_DATA_DIR", "./data"))
     limiter = auth.LoginRateLimiter()
@@ -219,9 +233,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         meta = store.meta(sid)
         uploads = [f["path"] for f in store.workspace(sid).list_files("uploads")]
         new = [u for u in uploads if u not in meta.get("announced_uploads", [])]
-        message = body.text
-        if new:
-            message = f"（系统提示：用户已上传以下文件：{', '.join(new)}）\n\n{body.text}"
+        message = with_upload_note(body.text, new)
         try:
             s = await request.app.state.pi.ensure_started(sid, d)
             resp = await s.prompt(body.text, message)
