@@ -21,6 +21,8 @@ Environment=PATH=/opt/aki-agent/.venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/opt/aki-agent/.venv/bin/aki serve --host 127.0.0.1 --port 8000 --data-dir /var/lib/aki-agent
 Restart=on-failure
 RestartSec=5
+# The server itself gives open connections 5 s; this is only a backstop (systemd's default is 90 s).
+TimeoutStopSec=30
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full

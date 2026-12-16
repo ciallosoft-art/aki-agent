@@ -162,3 +162,16 @@ def test_real_pi_expands_command_sent_with_upload_note(tmp_path, monkeypatch):
         assert "用户已上传以下文件：uploads/aki.xlsx" in text         # and the model still learns about the upload
     finally:
         srv.shutdown()
+
+
+def test_serve_limits_graceful_shutdown(tmp_path, monkeypatch):
+    """Open SSE streams never end on their own: without a limit a restart hangs until systemd kills it (90 s)."""
+    import uvicorn
+    from aki_agent import cli
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: seen.update(kw))
+    monkeypatch.setenv("AKI_AGENT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AKI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("AKI_HOST", raising=False)
+    assert cli.main(["serve", "--data-dir", str(tmp_path / "data")]) == 0
+    assert 0 < seen["timeout_graceful_shutdown"] <= 10

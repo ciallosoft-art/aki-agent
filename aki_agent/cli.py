@@ -193,8 +193,11 @@ def cmd_serve(argv: list[str]) -> int:
         return 2
     R.ensure_agent_home()
     import uvicorn
+    # An open browser tab keeps an SSE stream that never ends by itself; without a limit, stopping the
+    # server waits for it until the service manager kills the process (systemd: 90 s).
     uvicorn.run("aki_agent.web.app:create_app", factory=True, host=a.host, port=a.port,
-                proxy_headers=True, forwarded_allow_ips=os.environ.get("AKI_FORWARDED_ALLOW_IPS", "127.0.0.1"))
+                proxy_headers=True, forwarded_allow_ips=os.environ.get("AKI_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+                timeout_graceful_shutdown=5)
     return 0
 
 

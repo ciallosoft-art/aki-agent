@@ -206,8 +206,9 @@
       case "assistant_end":
         if (state.renderPending) renderText();
         state.textBlock = null; state.thinking = null;
-        if (ev.error) sys("模型请求出错：" + ev.error, "sys error");
-        else if (ev.stop === "aborted") sys("已停止");
+        // pi marks a stopped run with an error text too ("Request was aborted"); it is not a model error
+        if (ev.stop === "aborted") sys("已停止：本次回答被中断（点了「停止」或服务重启），可以重新发送");
+        else if (ev.error) sys("模型请求出错：" + ev.error, "sys error");
         break;
       case "busy": setBusy(true); break;
       case "idle": setBusy(false); state.turn = null; loadFiles(); loadSessions(); break;
